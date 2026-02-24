@@ -1,0 +1,17 @@
+
+<!DOCTYPE html><html>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<body style="background:#111;color:#fff;text-align:center;font-family:Arial">
+<h2>ESP32 Defense Drone</h2>Throttle:<input type="range" id="t" min="1000" max="1600" value="1200"><br>
+Roll:<input type="range" id="r" min="-20" max="20" value="0"><br>
+Pitch:<input type="range" id="p" min="-20" max="20" value="0"><br>
+Yaw:<input type="range" id="y" min="-20" max="20" value="0"><br>
+
+<button onclick="send()">Send</button>
+
+<script>
+function send(){
+fetch(`/ctrl?t=${t.value}&r=${r.value}&p=${p.value}&y=${y.value}`);
+}
+</script></body>
+</html>
