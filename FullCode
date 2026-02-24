@@ -1,0 +1,151 @@
+
+
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Wire.h>
+#include <MPU6050.h>
+
+MPU6050 mpu;
+WebServer server(80);
+
+// WIFI
+const char* ssid="DEFENSE_DRONE";
+const char* pass="12345678";
+
+// MOTOR PINS
+#define M1 25
+#define M2 26
+#define M3 27
+#define M4 14
+
+// ULTRASONIC
+#define TRIG 5
+#define ECHO 18
+
+// RF MODULE
+#define RF_PIN 34
+
+// PID GAINS (F450 START)
+float Kp=32, Ki=40, Kd=16;
+
+float rollSet=0,pitchSet=0,yawSet=0;
+int throttle=1200;
+
+float roll=0;
+float gyroOffsetX=0;
+
+float error,prevError=0,integral=0,derivative,pidRoll;
+
+int ch1=0,ch2=1,ch3=2,ch4=3;
+unsigned long lastTime;
+
+String page = R"rawliteral(
+PUT_HTML_HERE
+)rawliteral";
+
+// ====== CONTROL FROM PHONE ======
+void handleCtrl(){
+ throttle=server.arg("t").toInt();
+ rollSet=server.arg("r").toFloat();
+ pitchSet=server.arg("p").toFloat();
+ yawSet=server.arg("y").toFloat();
+ server.send(200,"text/plain","OK");
+}
+
+void root(){
+ server.send(200,"text/html",page);
+}
+
+// ====== CALIBRATION ======
+void calibrate(){
+ long sum=0;
+ for(int i=0;i<1000;i++){
+   mpu.getRotation();
+   sum+=mpu.getRotationX();
+   delay(2);
+ }
+ gyroOffsetX=sum/1000.0;
+}
+
+// ====== SETUP ======
+void setup(){
+
+ Serial.begin(115200);
+ Wire.begin();
+ mpu.initialize();
+
+ pinMode(TRIG,OUTPUT);
+ pinMode(ECHO,INPUT);
+
+ ledcSetup(ch1,400,16); ledcAttachPin(M1,ch1);
+ ledcSetup(ch2,400,16); ledcAttachPin(M2,ch2);
+ ledcSetup(ch3,400,16); ledcAttachPin(M3,ch3);
+ ledcSetup(ch4,400,16); ledcAttachPin(M4,ch4);
+
+ WiFi.softAP(ssid,pass);
+ server.on("/",root);
+ server.on("/ctrl",handleCtrl);
+ server.begin();
+
+ calibrate();
+ lastTime=micros();
+}
+
+// ====== ULTRASONIC ======
+float readDistance(){
+ digitalWrite(TRIG,LOW);
+ delayMicroseconds(2);
+ digitalWrite(TRIG,HIGH);
+ delayMicroseconds(10);
+ digitalWrite(TRIG,LOW);
+ long d=pulseIn(ECHO,HIGH);
+ return d*0.034/2;
+}
+
+// ====== LOOP ======
+void loop(){
+
+ server.handleClient();
+
+ unsigned long now=micros();
+ float dt=(now-lastTime)/1000000.0;
+ lastTime=now;
+
+ // MPU6050
+ mpu.getRotation();
+ float gyroX=(mpu.getRotationX()-gyroOffsetX)/131.0;
+ roll+=gyroX*dt;
+
+ // PID ROLL
+ error=rollSet-roll;
+ integral+=error*dt;
+ derivative=(error-prevError)/dt;
+ pidRoll=Kp*error + Ki*integral + Kd*derivative;
+ prevError=error;
+
+ // MOTOR MIXING (X Frame)
+ int m1=throttle + pidRoll;
+ int m2=throttle - pidRoll;
+ int m3=throttle - pidRoll;
+ int m4=throttle + pidRoll;
+
+ m1=constrain(m1,1000,2000);
+ m2=constrain(m2,1000,2000);
+ m3=constrain(m3,1000,2000);
+ m4=constrain(m4,1000,2000);
+
+ ledcWrite(ch1,m1);
+ ledcWrite(ch2,m2);
+ ledcWrite(ch3,m3);
+ ledcWrite(ch4,m4);
+
+ // SENSORS
+ float distance = readDistance();
+ int rfValue = analogRead(RF_PIN);
+ float rfVoltage = rfValue*(3.3/4095.0);
+
+ Serial.print("Dist:");
+ Serial.print(distance);
+ Serial.print(" RF:");
+ Serial.println(rfVoltage);
+}
