@@ -1,0 +1,110 @@
+
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Wire.h>
+#include <MPU6050.h>
+
+MPU6050 mpu;
+WebServer server(80);
+
+// WIFI
+const char* ssid="PID_DRONE";
+const char* pass="12345678";
+
+// MOTOR
+#define M1 25
+#define M2 26
+
+// PID VALUES (LIVE UPDATE)
+float Kp=20;
+float Ki=0;
+float Kd=0;
+
+float error,prevError=0,integral=0,derivative;
+float pidOutput;
+float setpoint=0;
+float angleX=0;
+float gyroOffsetX=0;
+
+int ch1=0,ch2=1;
+int pwmBase=1300;
+
+unsigned long lastTime;
+
+String webpage = R"rawliteral(
+PUT_YOUR_HTML_HERE
+)rawliteral";
+
+void handleRoot(){
+  server.send(200,"text/html",webpage);
+}
+
+void handlePID(){
+  if(server.hasArg("kp")) Kp=server.arg("kp").toFloat();
+  if(server.hasArg("ki")) Ki=server.arg("ki").toFloat();
+  if(server.hasArg("kd")) Kd=server.arg("kd").toFloat();
+  server.send(200,"text/plain","OK");
+}
+
+void calibrate(){
+  long sum=0;
+  for(int i=0;i<1000;i++){
+    mpu.getRotation();
+    sum+=mpu.getRotationX();
+    delay(2);
+  }
+  gyroOffsetX=sum/1000.0;
+}
+
+void setup(){
+
+  Serial.begin(115200);
+  Wire.begin();
+  mpu.initialize();
+
+  ledcSetup(ch1,400,16);
+  ledcAttachPin(M1,ch1);
+
+  ledcSetup(ch2,400,16);
+  ledcAttachPin(M2,ch2);
+
+  WiFi.softAP(ssid,pass);
+
+  server.on("/",handleRoot);
+  server.on("/set",handlePID);
+  server.begin();
+
+  calibrate();
+  lastTime=micros();
+}
+
+void loop(){
+
+  server.handleClient();
+
+  unsigned long now=micros();
+  float dt=(now-lastTime)/1000000.0;
+  lastTime=now;
+
+  mpu.getRotation();
+  float gyroX=(mpu.getRotationX()-gyroOffsetX)/131.0;
+
+  angleX+=gyroX*dt;
+
+  error=setpoint-angleX;
+  integral+=error*dt;
+  derivative=(error-prevError)/dt;
+
+  pidOutput=Kp*error + Ki*integral + Kd*derivative;
+
+  prevError=error;
+
+  int m1=pwmBase+pidOutput;
+  int m2=pwmBase-pidOutput;
+
+  m1=constrain(m1,1000,2000);
+  m2=constrain(m2,1000,2000);
+
+  ledcWrite(ch1,m1);
+  ledcWrite(ch2,m2);
+}
